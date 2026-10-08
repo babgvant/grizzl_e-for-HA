@@ -1,5 +1,9 @@
 # Charge the EV from surplus PV (power being exported to the grid).
 #
+# Requires OCPP to be DISABLED on the charger. With OCPP enabled the Charging
+# switch can stop a session but cannot restart it (see README). Disabling OCPP
+# also stops the vendor mobile app from working.
+#
 # Create a toggle helper first (Settings > Devices & services > Helpers > Toggle,
 # named "EV solar charging", or in configuration.yaml: input_boolean: ev_solar_charging:).
 # ON  = this automation controls charging from PV surplus.

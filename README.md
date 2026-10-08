@@ -91,6 +91,10 @@ grizzle_e:
 - **Charging** (switch): allow or suspend charging
 - **Current Limit** (number): maximum charge current in amps, within the range the EVSE reports
 
+> **Note: OCPP.** The Charging switch only works reliably when OCPP is **disabled** on the charger (Advanced page of its web interface). With OCPP enabled, the charger lets the OCPP backend control start/stop: turning the switch off still suspends charging, but turning it back on does not restart the session.
+>
+> Disabling OCPP also disconnects the charger from the vendor's cloud, so the **mobile app will stop working** (it controls the charger through OCPP). The Current Limit control is not affected by this.
+
 ## Sample Automations
 
 - [Solar surplus charging](sample_automations/solar_surplus_charging.yaml): start, stop and adjust the charge current based on power being exported to the grid. Edit the entity IDs for your setup.
