@@ -15,7 +15,7 @@
 #   sensor.solark_grid_export_power                 - grid export power in W, positive when exporting
 #   switch.garage_grizzl_e_charger_charging         - Charging switch
 #   number.garage_grizzl_e_charger_current_limit    - Current Limit number
-#   sensor.garage_grizzl_e_charger_power / _voltage - charger Power (W) / Voltage (V) sensors
+#   sensor.grizzl_e_charger_power / _voltage - charger Power (W) / Voltage (V) sensors
 #
 # grid_tolerance_w lets the charger start/keep going with a little grid import
 # (so 7 A can start when export is slightly under 7 A worth of power).
@@ -27,8 +27,8 @@ alias: EV solar surplus charging
 mode: single
 variables:
   export_w: "{{ states('sensor.solark_grid_export_power') | float(0) }}"
-  ev_w: "{{ states('sensor.garage_grizzl_e_charger_power') | float(0) }}"
-  volts: "{{ states('sensor.garage_grizzl_e_charger_voltage') | float(240) }}"
+  ev_w: "{{ states('sensor.grizzl_e_charger_power') | float(0) }}"
+  volts: "{{ states('sensor.grizzl_e_charger_voltage') | float(240) }}"
   min_amps: "{{ state_attr('number.garage_grizzl_e_charger_current_limit', 'min') | int(7) }}"
   max_amps: "{{ state_attr('number.garage_grizzl_e_charger_current_limit', 'max') | int(32) }}"
   grid_tolerance_w: 300   # watts of grid import you accept (keep in sync with the two triggers below)
@@ -40,9 +40,9 @@ triggers:
       {{ is_state('input_boolean.ev_solar_charging', 'on')
          and is_state('switch.garage_grizzl_e_charger_charging', 'off')
          and (((states('sensor.solark_grid_export_power')|float(0)
-              + states('sensor.garage_grizzl_e_charger_power')|float(0)
+              + states('sensor.grizzl_e_charger_power')|float(0)
               + 300)
-              / states('sensor.garage_grizzl_e_charger_voltage')|float(240)) | int(0))
+              / states('sensor.grizzl_e_charger_voltage')|float(240)) | int(0))
              >= state_attr('number.garage_grizzl_e_charger_current_limit', 'min')|int(7) }}
     for: "00:05:00"
   - trigger: template
@@ -51,9 +51,9 @@ triggers:
       {{ is_state('input_boolean.ev_solar_charging', 'on')
          and is_state('switch.garage_grizzl_e_charger_charging', 'on')
          and (((states('sensor.solark_grid_export_power')|float(0)
-              + states('sensor.garage_grizzl_e_charger_power')|float(0)
+              + states('sensor.grizzl_e_charger_power')|float(0)
               + 300)
-              / states('sensor.garage_grizzl_e_charger_voltage')|float(240)) | int(0))
+              / states('sensor.grizzl_e_charger_voltage')|float(240)) | int(0))
              < state_attr('number.garage_grizzl_e_charger_current_limit', 'min')|int(7) }}
     for: "00:05:00"
   - trigger: state
