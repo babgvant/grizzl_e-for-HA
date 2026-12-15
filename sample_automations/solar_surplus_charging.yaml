@@ -1,96 +1,149 @@
-# Charge the EV from surplus PV (power being exported to the grid).
-#
-# Requires OCPP to be DISABLED on the charger. With OCPP enabled the Charging
-# switch can stop a session but cannot restart it (see README). Disabling OCPP
-# also stops the vendor mobile app from working.
-#
-# Create a toggle helper first (Settings > Devices & services > Helpers > Toggle,
-# named "EV solar charging", or in configuration.yaml: input_boolean: ev_solar_charging:).
-# ON  = this automation controls charging from PV surplus.
-# OFF = automation does nothing, and the current limit is reset to the charger's
-#       maximum so you can charge normally (use the Charging switch as usual).
-#
-# Replace the entity IDs with your own:
-#   input_boolean.ev_solar_charging                 - the toggle above
-#   sensor.solark_grid_export_power                 - grid export power in W, positive when exporting
-#   switch.garage_grizzl_e_charger_charging         - Charging switch
-#   number.garage_grizzl_e_charger_current_limit    - Current Limit number
-#   sensor.grizzl_e_charger_power / _voltage - charger Power (W) / Voltage (V) sensors
-#
-# grid_tolerance_w lets the charger start/keep going with a little grid import
-# (so 7 A can start when export is slightly under 7 A worth of power).
-#
-# Once the car charges, export drops by what the car draws, so the surplus is
-# export + the charger's own power. The min/max amps come from the charger via
-# the Current Limit entity's min/max attributes.
 alias: EV solar surplus charging
-mode: single
-variables:
-  export_w: "{{ states('sensor.solark_grid_export_power') | float(0) }}"
-  ev_w: "{{ states('sensor.grizzl_e_charger_power') | float(0) }}"
-  volts: "{{ states('sensor.grizzl_e_charger_voltage') | float(240) }}"
-  min_amps: "{{ state_attr('number.garage_grizzl_e_charger_current_limit', 'min') | int(7) }}"
-  max_amps: "{{ state_attr('number.garage_grizzl_e_charger_current_limit', 'max') | int(32) }}"
-  grid_tolerance_w: 300   # watts of grid import you accept (keep in sync with the two triggers below)
-  avail_amps: "{{ ((export_w + ev_w + grid_tolerance_w) / volts) | int(0) }}"
+description: >-
+  Solar-only Grizzl-E charging: available watts are the smaller of PV minus
+  non-EV house load, and EV draw plus grid export minus grid imports and battery
+  discharge. Battery charging has priority. Commanded charging power is capped
+  at total PV generation; stop immediately if PV cannot support minimum current
+  or required data is unavailable. Five-minute surplus start/stop delays; adjust
+  each minute and on available-current/PV updates. Solar mode disables Emporia;
+  disabling solar mode restores maximum current and ComEd control.
 triggers:
+  - trigger: state
+    entity_id: input_boolean.ev_solar_charging
+    to: 'on'
+    id: enabled
+  - trigger: state
+    entity_id: input_boolean.ev_solar_charging
+    to: 'off'
+    id: disabled
   - trigger: template
     id: start
-    value_template: >
+    value_template: >-
       {{ is_state('input_boolean.ev_solar_charging', 'on')
-         and is_state('switch.garage_grizzl_e_charger_charging', 'off')
-         and (((states('sensor.solark_grid_export_power')|float(0)
-              + states('sensor.grizzl_e_charger_power')|float(0)
-              + 300)
-              / states('sensor.grizzl_e_charger_voltage')|float(240)) | int(0))
-             >= state_attr('number.garage_grizzl_e_charger_current_limit', 'min')|int(7) }}
-    for: "00:05:00"
+
+      and is_state('switch.garage_grizzl_e_charger_charging', 'off')
+
+      and (states('sensor.ev_solar_available_current') | int(0))
+
+      >= (state_attr('number.garage_grizzl_e_charger_current_limit', 'min') |
+      int(7)) }}
+    for: '00:05:00'
   - trigger: template
     id: stop
-    value_template: >
+    value_template: >-
       {{ is_state('input_boolean.ev_solar_charging', 'on')
-         and is_state('switch.garage_grizzl_e_charger_charging', 'on')
-         and (((states('sensor.solark_grid_export_power')|float(0)
-              + states('sensor.grizzl_e_charger_power')|float(0)
-              + 300)
-              / states('sensor.grizzl_e_charger_voltage')|float(240)) | int(0))
-             < state_attr('number.garage_grizzl_e_charger_current_limit', 'min')|int(7) }}
-    for: "00:05:00"
-  - trigger: state
-    id: disabled
-    entity_id: input_boolean.ev_solar_charging
-    to: "off"
+
+      and is_state('switch.garage_grizzl_e_charger_charging', 'on')
+
+      and (states('sensor.ev_solar_available_current') | int(0))
+
+      < (state_attr('number.garage_grizzl_e_charger_current_limit', 'min') |
+      int(7)) }}
+    for: '00:05:00'
   - trigger: time_pattern
+    minutes: /1
     id: adjust
-    minutes: "/1"
+  - trigger: homeassistant
+    event: start
+    id: startup
+  - trigger: state
+    entity_id:
+      - sensor.ev_solar_available_current
+      - sensor.solark_pv_power
+    to: null
+    id: adjust
 actions:
   - choose:
-      - conditions: "{{ trigger.id == 'start' }}"
-        sequence:
-          - action: number.set_value
-            target: { entity_id: number.garage_grizzl_e_charger_current_limit }
-            data: { value: "{{ [avail_amps, max_amps] | min }}" }
-          - action: switch.turn_on
-            target: { entity_id: switch.garage_grizzl_e_charger_charging }
-      - conditions: "{{ trigger.id == 'stop' }}"
-        sequence:
-          - action: switch.turn_off
-            target: { entity_id: switch.garage_grizzl_e_charger_charging }
-      - conditions: "{{ trigger.id == 'disabled' }}"
-        sequence:
-          - action: number.set_value
-            target: { entity_id: number.garage_grizzl_e_charger_current_limit }
-            data: { value: "{{ max_amps }}" }
       - conditions:
-          - "{{ trigger.id == 'adjust' }}"
+          - condition: trigger
+            id:
+              - enabled
+              - startup
           - condition: state
             entity_id: input_boolean.ev_solar_charging
-            state: "on"
+            state: 'on'
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.p_base_48a
+          - action: switch.turn_off
+            target:
+              entity_id: switch.garage_grizzl_e_charger_charging
+      - conditions:
           - condition: state
-            entity_id: switch.garage_grizzl_e_charger_charging
-            state: "on"
-          - "{{ avail_amps >= min_amps }}"
+            entity_id: input_boolean.ev_solar_charging
+            state: 'on'
+          - condition: template
+            value_template: >-
+              {{ not is_number(states('sensor.ev_solar_available_current')) or
+              (pv_cap_amps | int(0)) < (min_amps | int(7)) }}
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.garage_grizzl_e_charger_charging
+      - conditions:
+          - condition: trigger
+            id: disabled
         sequence:
           - action: number.set_value
-            target: { entity_id: number.garage_grizzl_e_charger_current_limit }
-            data: { value: "{{ [[avail_amps, max_amps] | min, min_amps] | max }}" }
+            target:
+              entity_id: number.garage_grizzl_e_charger_current_limit
+            data:
+              value: '{{ max_amps | int }}'
+      - conditions:
+          - condition: trigger
+            id: start
+          - condition: state
+            entity_id: input_boolean.ev_solar_charging
+            state: 'on'
+        sequence:
+          - action: number.set_value
+            target:
+              entity_id: number.garage_grizzl_e_charger_current_limit
+            data:
+              value: >-
+                {{ [[avail_amps | int(0), pv_cap_amps | int(0), max_amps |
+                int(32)] | min, min_amps | int(7)] | max }}
+          - action: switch.turn_on
+            target:
+              entity_id: switch.garage_grizzl_e_charger_charging
+      - conditions:
+          - condition: trigger
+            id: stop
+          - condition: state
+            entity_id: input_boolean.ev_solar_charging
+            state: 'on'
+        sequence:
+          - action: switch.turn_off
+            target:
+              entity_id: switch.garage_grizzl_e_charger_charging
+      - conditions:
+          - condition: trigger
+            id: adjust
+          - condition: state
+            entity_id: input_boolean.ev_solar_charging
+            state: 'on'
+          - condition: state
+            entity_id: switch.garage_grizzl_e_charger_charging
+            state: 'on'
+        sequence:
+          - action: number.set_value
+            target:
+              entity_id: number.garage_grizzl_e_charger_current_limit
+            data:
+              value: >-
+                {{ [[avail_amps | int(0), pv_cap_amps | int(0), max_amps |
+                int(32)] | min, min_amps | int(7)] | max }}
+variables:
+  min_amps: |
+    {{ state_attr(
+       'number.garage_grizzl_e_charger_current_limit', 'min') | int(7) }}
+  max_amps: |
+    {{ state_attr(
+       'number.garage_grizzl_e_charger_current_limit', 'max') | int(32) }}
+  avail_amps: '{{ states(''sensor.ev_solar_available_current'') | int(0) }}'
+  pv_cap_amps: >-
+    {{ ([states('sensor.solark_pv_power') | float(0), 0] | max /
+    ([states('sensor.grizzl_e_charger_voltage') | float(0), 1] | max)) |
+    round(0, 'floor') | int }}
+mode: restart
